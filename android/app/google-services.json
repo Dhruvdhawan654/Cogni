@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "420276014960",
+    "project_id": "cognitrain-a2327",
+    "storage_bucket": "cognitrain-a2327.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:420276014960:android:a065c0ad3ee33141d409b5",
+        "android_client_info": {
+          "package_name": "com.cognitrain.cogni_train"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBIXaAEujs4P2HIeX8KdjpLMMZV2TAymTI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
