@@ -1,8 +1,0 @@
-﻿Analyzing lib...
-
-warning - screens\games\card_match_game_screen.dart:184:40 - A value for optional parameter 'faceUp' isn't ever given. Try removing the unused parameter. - unused_element_parameter
-warning - screens\games\card_match_game_screen.dart:184:61 - A value for optional parameter 'matched' isn't ever given. Try removing the unused parameter. - unused_element_parameter
-   info - screens\games\pattern_game_screen.dart:71:34 - Statements in an if should be enclosed in a block. Try wrapping the statement in a block. - curly_braces_in_flow_control_structures
-   info - screens\games\pattern_game_screen.dart:71:51 - Statements in an if should be enclosed in a block. Try wrapping the statement in a block. - curly_braces_in_flow_control_structures
-
-4 issues found.
