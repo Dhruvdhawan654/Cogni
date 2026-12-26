@@ -84,6 +84,7 @@ describe('clinician migration against the live-schema structure, using synthetic
     await db.exec(readFileSync(new URL('./existing_record_game_session.sql', import.meta.url), 'utf8') + ';')
     await db.exec(readFileSync(new URL('../../../supabase/migrations/20261226060630_clinician_portal_existing_schema.sql', import.meta.url), 'utf8'))
     await db.exec(readFileSync(new URL('../../../supabase/migrations/20261226065424_clinician_registration_review.sql', import.meta.url), 'utf8'))
+    await db.exec(readFileSync(new URL('../../../supabase/migrations/20261226085532_clinician_reapplication.sql', import.meta.url), 'utf8'))
     await db.exec(`
       insert into cogni_clinician_private.portal_admins(user_id,display_name) values ('${admin}','Demo administrator');
       insert into cogni_clinician_private.clinicians(user_id,display_name) values ('${doctor}','Synthetic Clinician'), ('${doctor2}','Other Clinician');
@@ -199,6 +200,52 @@ describe('clinician migration against the live-schema structure, using synthetic
     await expect(snapshot()).rejects.toThrow()
     await db.query("select public.cogni_submit_application('Different Name','REG-222','Council','Clinic')")
     expect((await db.query<{data:{role:string}}>('select public.cogni_portal_status() data')).rows[0].data.role).toBe('rejected')
+  })
+
+  it('reapplication requires the caller’s own rejected attempt and archives its full decision atomically', async () => {
+    const resubmit=(attempt:number,registration='REG-CORRECTED')=>db.query<{data:any}>("select public.cogni_resubmit_application('Dr Rejected',$1,'Test Council','Corrected Clinic',$2) data",[registration,attempt])
+    await db.exec('reset role; set role anon')
+    await expect(resubmit(1)).rejects.toThrow()
+    for(const uid of [patient1,admin,applicant,unverified,autoConfirmed]){
+      await asUser(uid);await expect(resubmit(1)).rejects.toThrow()
+    }
+    await asUser(rejected)
+    await expect(resubmit(2)).rejects.toThrow(/Application changed/)
+    await expect(resubmit(1,' ')).rejects.toThrow(/Complete all professional details/)
+    const first=(await db.query<{data:any}>('select public.cogni_portal_status() data')).rows[0].data
+    expect(first).toMatchObject({role:'rejected',application:{attempt:1,registration_number:'REG-200',review_note:'Unable to verify',history:[]}})
+    const second=(await resubmit(1)).rows[0].data
+    expect(second).toMatchObject({role:'pending',application:{attempt:2,registration_number:'REG-CORRECTED',organization:'Corrected Clinic',review_note:null,reviewed_at:null,history:[{attempt:1,registration_number:'REG-200',organization:'Test Clinic',review_note:'Unable to verify'}]}})
+    await expect(resubmit(1)).rejects.toThrow()
+    await expect(resubmit(2)).rejects.toThrow()
+    await expect(snapshot()).rejects.toThrow()
+    await expect(db.query('select * from cogni_clinician_private.application_history')).rejects.toThrow()
+    await expect(db.query('select cogni_clinician_private.previous_applications($1)',[rejected])).rejects.toThrow()
+    await expect(db.query('select public.cogni_review_application_attempt($1,$2,$3,$4,$5)',[rejected,'approve',true,'',2])).rejects.toThrow()
+    await db.exec('reset role')
+    expect((await db.query("select attempt,reviewed_by,review_note from cogni_clinician_private.application_history where user_id=$1",[rejected])).rows).toMatchObject([{attempt:1,reviewed_by:admin,review_note:'Unable to verify'}])
+  })
+  it('administrator reviews only the latest attempt, preserves repeat rejections and can approve corrected details',async()=>{
+    const review=(attempt:number,decision:string,note='')=>db.query('select public.cogni_review_application_attempt($1,$2,$3,$4,$5)',[rejected,decision,decision==='approve',note,attempt])
+    await asUser(admin)
+    const overview=(await db.query<{data:any}>('select public.cogni_admin_overview() data')).rows[0].data
+    expect(overview.applications.find((a:any)=>a.id===rejected)).toMatchObject({status:'pending',attempt:2,history:[{attempt:1,review_note:'Unable to verify'}]})
+    await expect(db.query('select public.cogni_review_application($1,$2,$3,$4)',[rejected,'approve',true,''])).rejects.toThrow(/Application changed/)
+    await expect(review(1,'approve')).rejects.toThrow(/Application changed/)
+    await review(2,'reject','Correct the clinic')
+    await asUser(rejected)
+    const third=(await db.query<{data:any}>("select public.cogni_resubmit_application('Dr Corrected','REG-FINAL','Test Council','Final Clinic',2) data")).rows[0].data
+    expect(third).toMatchObject({role:'pending',application:{attempt:3,history:[{attempt:2,review_note:'Correct the clinic'},{attempt:1,review_note:'Unable to verify'}]}})
+    await expect(snapshot()).rejects.toThrow()
+    await asUser(admin)
+    await expect(review(2,'approve')).rejects.toThrow(/Application changed/)
+    await review(3,'approve')
+    await asUser(rejected)
+    expect((await db.query<{data:{role:string}}>('select public.cogni_portal_status() data')).rows[0].data.role).toBe('clinician')
+    expect((await snapshot()).patients).toEqual([])
+    await expect(db.query("select public.cogni_resubmit_application('Dr Corrected','REG-FINAL','Council','Clinic',3)")).rejects.toThrow()
+    await db.exec('reset role')
+    expect((await db.query("select attempt,review_note from cogni_clinician_private.application_history where user_id=$1 order by attempt",[rejected])).rows).toEqual([{attempt:1,review_note:'Unable to verify'},{attempt:2,review_note:'Correct the clinic'}])
   })
 
 })

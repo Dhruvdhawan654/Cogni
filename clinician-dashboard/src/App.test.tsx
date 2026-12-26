@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { demoSnapshot } from './demo'
 
-const mock = vi.hoisted(() => ({ snapshot: vi.fn(), signIn: vi.fn(), signOut: vi.fn(), access: vi.fn(), submit: vi.fn(), admin: vi.fn(), review: vi.fn(), assign: vi.fn(), signUp: vi.fn(), reset: vi.fn(), update: vi.fn(), authCallback: null as null|((event:string,session:unknown)=>void) }))
+const mock = vi.hoisted(() => ({ snapshot: vi.fn(), signIn: vi.fn(), signOut: vi.fn(), access: vi.fn(), submit: vi.fn(), resubmit: vi.fn(), admin: vi.fn(), review: vi.fn(), assign: vi.fn(), signUp: vi.fn(), reset: vi.fn(), update: vi.fn(), authCallback: null as null|((event:string,session:unknown)=>void) }))
 vi.mock('./backend', () => ({
-  getSnapshot: mock.snapshot, getPortalAccess:mock.access, submitApplication:mock.submit, getAdminData:mock.admin, reviewApplication:mock.review, manageAssignment:mock.assign,
+  getSnapshot: mock.snapshot, getPortalAccess:mock.access, submitApplication:mock.submit, resubmitApplication:mock.resubmit, getAdminData:mock.admin, reviewApplication:mock.review, manageAssignment:mock.assign,
   supabase: { auth: {
     onAuthStateChange: (callback: (event:string,session:unknown)=>void) => {mock.authCallback=callback;return { data: { subscription: { unsubscribe: () => {} } } }},
     signUp:mock.signUp, resetPasswordForEmail:mock.reset, updateUser:mock.update,
@@ -26,6 +26,7 @@ describe('clinician dashboard interactions', () => {
     mock.reset.mockResolvedValue({data:{},error:null})
     mock.update.mockResolvedValue({data:{},error:null})
     mock.submit.mockResolvedValue({role:'pending'})
+    mock.resubmit.mockResolvedValue({role:'pending'})
     mock.review.mockResolvedValue(undefined)
     mock.assign.mockResolvedValue(undefined)
     mock.signIn.mockResolvedValue({ data: { session: fakeSession }, error: null })
@@ -124,7 +125,7 @@ describe('clinician dashboard interactions', () => {
   it('requires credentials verification and confirmation to approve an application',async()=>{
     mock.access.mockResolvedValue({role:'admin'})
     const id='00000000-0000-0000-0000-000000000021'
-    const applicant={id,full_name:'Dr Synthetic',email:'doctor@example.test',registration_number:'REG-123',licensing_authority:'Test Council',organization:'Test Clinic',status:'pending',submitted_at:new Date().toISOString(),reviewed_at:null,review_note:null}
+    const applicant={id,full_name:'Dr Synthetic',email:'doctor@example.test',registration_number:'REG-123',licensing_authority:'Test Council',organization:'Test Clinic',status:'pending',submitted_at:new Date().toISOString(),reviewed_at:null,review_note:null,attempt:1,history:[]}
     mock.admin.mockResolvedValue({applications:[applicant],clinicians:[],assignments:[]})
     const user=await login()
     expect(await screen.findByRole('heading',{name:'Administration'})).toBeTruthy()
@@ -136,7 +137,7 @@ describe('clinician dashboard interactions', () => {
     expect(mock.review).not.toHaveBeenCalled()
     mock.admin.mockResolvedValue({applications:[{...applicant,status:'approved'}],clinicians:[{id,name:'Dr Synthetic'}],assignments:[]})
     await user.click(screen.getByRole('button',{name:'Confirm'}))
-    await waitFor(()=>expect(mock.review).toHaveBeenCalledWith(id,'approve',true,''))
+    await waitFor(()=>expect(mock.review).toHaveBeenCalledWith(id,'approve',true,'',1))
     expect(mock.snapshot).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button',{name:'Patient assignments'}))
     const patient='00000000-0000-0000-0000-000000000011'
@@ -161,6 +162,48 @@ describe('clinician dashboard interactions', () => {
     expect(mock.update).toHaveBeenCalledWith({password:'synthetic-new-123'})
     expect(mock.snapshot).not.toHaveBeenCalled()
     expect(mock.access).not.toHaveBeenCalled()
+  })
+
+  it('rejected doctor sees the reason, edits prefilled credentials, and resubmits with the same account',async()=>{
+    const now=new Date().toISOString()
+    const prior={attempt:1,full_name:'Dr Synthetic',registration_number:'REG-OLD',licensing_authority:'Test Council',organization:'Test Clinic',submitted_at:now,reviewed_at:now,review_note:'Registration typo',history:[]}
+    mock.access.mockResolvedValue({role:'rejected',application:prior})
+    const user=await login()
+    expect(await screen.findByRole('heading',{name:'Application not approved'})).toBeTruthy()
+    expect(screen.getByText('Registration typo')).toBeTruthy()
+    await user.click(screen.getByRole('button',{name:'Reapply for approval'}))
+    expect(await screen.findByRole('heading',{name:'Correct your application'})).toBeTruthy()
+    const reg=screen.getByLabelText('Medical registration number') as HTMLInputElement
+    expect(reg.value).toBe('REG-OLD')
+    await user.clear(reg);await user.type(reg,'REG-NEW')
+    mock.access.mockResolvedValue({role:'pending',application:{...prior,attempt:2,registration_number:'REG-NEW',review_note:null,reviewed_at:null,history:[{...prior,archived_at:now}]}})
+    await user.click(screen.getByRole('button',{name:'Resubmit for approval'}))
+    expect(await screen.findByRole('heading',{name:'Application under review'})).toBeTruthy()
+    expect(screen.getByText(/Attempt 2 · Submitted/)).toBeTruthy()
+    expect(mock.resubmit).toHaveBeenCalledWith({name:'Dr Synthetic',registration:'REG-NEW',authority:'Test Council',organization:'Test Clinic'},1)
+    expect(mock.submit).not.toHaveBeenCalled()
+    expect(mock.snapshot).not.toHaveBeenCalled()
+    await user.click(screen.getByText('Previous applications (1)'))
+    expect(screen.getByText('Registration typo')).toBeTruthy()
+    expect(screen.queryByRole('button',{name:'Reapply for approval'})).toBeNull()
+  })
+  it('administrator sees the prior rejection and confirms review for the latest attempt',async()=>{
+    const id='00000000-0000-0000-0000-000000000021',now=new Date().toISOString()
+    const app={id,full_name:'Dr Synthetic',email:'doctor@example.test',registration_number:'REG-NEW',licensing_authority:'Test Council',organization:'Test Clinic',status:'pending',submitted_at:now,reviewed_at:null,review_note:null,attempt:2,
+      history:[{attempt:1,full_name:'Dr Synthetic',registration_number:'REG-OLD',licensing_authority:'Test Council',organization:'Test Clinic',submitted_at:now,reviewed_at:now,review_note:'Registration typo',archived_at:now}]}
+    mock.access.mockResolvedValue({role:'admin'})
+    mock.admin.mockResolvedValue({applications:[app],clinicians:[],assignments:[]})
+    const user=await login()
+    expect(await screen.findByText('Resubmitted · Attempt 2')).toBeTruthy()
+    await user.click(screen.getByText('Previous applications (1)'))
+    expect(screen.getByText('Registration typo')).toBeTruthy()
+    expect(screen.getByText('REG-OLD')).toBeTruthy()
+    await user.click(screen.getByLabelText(/I independently verified/))
+    await user.click(screen.getByRole('button',{name:'Approve clinician'}))
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    await user.click(screen.getByRole('button',{name:'Confirm'}))
+    await waitFor(()=>expect(mock.review).toHaveBeenCalledWith(id,'approve',true,'',2))
+    expect(mock.snapshot).not.toHaveBeenCalled()
   })
 
 })

@@ -48,11 +48,20 @@ export async function getSnapshot(): Promise<Snapshot> {
 
 
 export type PortalRole = 'admin' | 'clinician' | 'apply' | 'pending' | 'rejected' | 'patient' | 'disabled' | 'verify_email'
-export type PortalAccess = { role: PortalRole; application?: { full_name: string; submitted_at: string; review_note?: string | null } }
+export type PreviousApplication = {
+  attempt: number; full_name: string; registration_number: string; licensing_authority: string; organization: string;
+  submitted_at: string; reviewed_at: string; review_note: string | null; archived_at: string;
+}
+export type PortalApplication = {
+  attempt: number; full_name: string; registration_number: string; licensing_authority: string; organization: string;
+  submitted_at: string; reviewed_at: string | null; review_note: string | null; history: PreviousApplication[];
+}
+export type PortalAccess = { role: PortalRole; application?: PortalApplication }
 export type Application = {
   id: string; full_name: string; email: string; registration_number: string;
   licensing_authority: string; organization: string; status: 'pending' | 'approved' | 'rejected';
   submitted_at: string; reviewed_at: string | null; review_note: string | null;
+  attempt: number; history: PreviousApplication[];
 }
 export type AdminData = { applications: Application[]; clinicians: { id: string; name: string }[];
   assignments: { clinician_id: string; patient_id: string; assigned_at: string }[] }
@@ -78,12 +87,15 @@ export async function getPortalAccess(): Promise<PortalAccess> {
 export const submitApplication = (d: ProfessionalDetails) => portalRpc<PortalAccess>('cogni_submit_application', {
   p_name:d.name, p_registration:d.registration, p_authority:d.authority, p_organization:d.organization
 })
+export const resubmitApplication = (d: ProfessionalDetails, attempt: number) => portalRpc<PortalAccess>('cogni_resubmit_application', {
+  p_name:d.name, p_registration:d.registration, p_authority:d.authority, p_organization:d.organization, p_attempt:attempt
+})
 export async function getAdminData(): Promise<AdminData> {
   const d = await portalRpc<AdminData>('cogni_admin_overview')
   if (!d || !Array.isArray(d.applications) || !Array.isArray(d.clinicians) || !Array.isArray(d.assignments)) throw new Error('Invalid administrator response.')
   return d
 }
-export const reviewApplication = (id: string, decision: 'approve'|'reject', verified: boolean, note: string) =>
-  portalRpc<void>('cogni_review_application', {p_applicant:id,p_decision:decision,p_verified:verified,p_note:note})
+export const reviewApplication = (id: string, decision: 'approve'|'reject', verified: boolean, note: string, attempt: number) =>
+  portalRpc<void>('cogni_review_application_attempt', {p_applicant:id,p_decision:decision,p_verified:verified,p_note:note,p_attempt:attempt})
 export const manageAssignment = (doctor: string, patient: string, action: 'assign'|'revoke', consent: string) =>
   portalRpc<void>('cogni_manage_assignment', {p_doctor:doctor,p_patient:patient,p_action:action,p_consent_ref:consent})
